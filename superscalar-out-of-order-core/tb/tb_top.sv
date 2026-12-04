@@ -841,7 +841,7 @@ module tb_top;
     for (int i = 0; i < 16; i++) emit(i_mul(1 + i, 20, 21));
   endtask
 
-  task automatic b_raw_chain();
+  task automatic b_add_raw_chain();
     init_state();
     for (int i = 0; i < 16; i++) emit(i_add(1, 1, 2));
   endtask
@@ -1029,7 +1029,7 @@ module tb_top;
     `RUN(waw_raw_chains)
 
     `BENCH(mul_throughput)
-    `BENCH(raw_chain)
+    `BENCH(add_raw_chain)
     `BENCH(store_blocked)
     `BENCH(cdb_pressure)
     `BENCH(mixed_workload)

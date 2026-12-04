@@ -61,7 +61,7 @@ A failing run exits with a non-zero status (`$fatal`).
 - 23 original directed tests and 8 extra corner cases (dispatch on the producer's
   CDB edge, completed-but-unretired producer, tag reuse on a full ROB, pointer
   wraparound, FU turnover, store/load LSU reuse, x0 and arithmetic edges, WAW/RAW chains)
-- 5 microbenchmarks: `mul_throughput`, `raw_chain`, `store_blocked`, `cdb_pressure`, `mixed_workload`
+- 5 microbenchmarks: `mul_throughput`, `add_raw_chain`, `store_blocked`, `cdb_pressure`, `mixed_workload`
 - 1000 reproducible random programs of 0 to 16 instructions
 
 Every program is checked against a sequential reference model, cycle by cycle
@@ -97,5 +97,5 @@ every order of turning the options on:
 
 Microbenchmarks (cycles, original to optimized): `mul_throughput` 99 to 24,
 `store_blocked` 49 to 28, `cdb_pressure` 28 to 23, `mixed_workload` 47 to 40,
-`raw_chain` 82 to 82 (a dependency chain is latency bound, so none of the
+`add_raw_chain` 82 to 82 (a chain of dependent ADDs is latency bound, so none of the
 options help).

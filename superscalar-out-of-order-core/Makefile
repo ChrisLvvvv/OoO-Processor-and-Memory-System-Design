@@ -16,6 +16,8 @@ RAND_ID ?= -1
 VERBOSE ?= 0
 ARGS    ?=
 
+SHELL := /bin/bash
+
 RTL := $(shell cat scripts/files.f)
 TB  := tb/tb_top.sv
 CFGS := 000 001 010 011 100 101 110 111
@@ -45,7 +47,7 @@ baseline:
 	$(MAKE) test CFG=000
 
 regress: $(foreach c,$(CFGS),build/cfg$(c)/Vtb_top)
-	@set -e; for c in $(CFGS); do \
+	@set -eo pipefail; for c in $(CFGS); do \
 	  echo "== CFG $$c"; \
 	  build/cfg$$c/Vtb_top +TEST=all +SEED=$(SEED) +NRAND=$(NRAND) | grep -E "^(PASS  random|FAIL|ALL|%)"; \
 	done
@@ -53,7 +55,7 @@ regress: $(foreach c,$(CFGS),build/cfg$(c)/Vtb_top)
 bench: $(foreach c,$(CFGS),build/cfg$(c)/Vtb_top)
 	mkdir -p results
 	echo "config,opt_store_early,opt_fast_store_ready,opt_mul_pipelined,benchmark,instructions,cycles,ipc,rob_full_stall,add_rs_full_stall,mul_rs_full_stall,lsq_full_stall,cdb_contention,add_busy_pct,mul_busy_pct,lsu_busy_pct" > results/benchmark.csv
-	@set -e; for c in $(CFGS); do \
+	@set -eo pipefail; for c in $(CFGS); do \
 	  build/cfg$$c/Vtb_top +TEST=bench +CSV=results/benchmark.csv > /dev/null; \
 	  build/cfg$$c/Vtb_top +TEST=random +SEED=1 +NRAND=1000 +CSV=results/benchmark.csv > /dev/null; \
 	done

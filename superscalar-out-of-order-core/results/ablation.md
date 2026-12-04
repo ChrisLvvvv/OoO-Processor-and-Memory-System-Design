@@ -1,6 +1,6 @@
 ## Cycles per config
 
-| config | mul_throughput | raw_chain | store_blocked | cdb_pressure | mixed_workload | random |
+| config | mul_throughput | add_raw_chain | store_blocked | cdb_pressure | mixed_workload | random |
 |---|---|---|---|---|---|---|
 | 000 | 99 (0.162) | 82 (0.195) | 49 (0.327) | 28 (0.571) | 47 (0.340) | 21489 (0.374) |
 | 001 | 24 (0.667) | 82 (0.195) | 49 (0.327) | 23 (0.696) | 47 (0.340) | 20130 (0.399) |
@@ -28,7 +28,7 @@ Baseline 21489 cycles, optimized 18309 cycles, reduction 3180 (14.8%).
 | benchmark | baseline | optimized | reduction | OPT_STORE_EARLY | OPT_FAST_STORE_READY | OPT_MUL_PIPELINED |
 |---|---|---|---|---|---|---|
 | mul_throughput | 99 | 24 | 75.8% | 0.0 | 0.0 | 75.0 |
-| raw_chain | 82 | 82 | 0.0% | 0.0 | 0.0 | 0.0 |
+| add_raw_chain | 82 | 82 | 0.0% | 0.0 | 0.0 | 0.0 |
 | store_blocked | 49 | 28 | 42.9% | 21.0 | 0.0 | 0.0 |
 | cdb_pressure | 28 | 23 | 17.9% | 0.0 | 0.0 | 5.0 |
 | mixed_workload | 47 | 40 | 14.9% | 6.0 | 1.0 | 0.0 |
