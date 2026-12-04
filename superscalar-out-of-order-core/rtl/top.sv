@@ -10,9 +10,9 @@
 module top
   import ooo_pkg::*;
 #(
-  parameter bit OPT_STORE_EARLY      = 1'b1,
-  parameter bit OPT_FAST_STORE_READY = 1'b1,
-  parameter bit OPT_MUL_PIPELINED    = 1'b1
+  parameter int OPT_STORE_EARLY      = 1,
+  parameter int OPT_FAST_STORE_READY = 1,
+  parameter int OPT_MUL_PIPELINED    = 1
 )(
   input  logic                  clk,
   input  logic                  reset,
@@ -30,6 +30,17 @@ module top
   input  logic                  dmem_preload_we,
   input  logic [DMEM_IDX_W-1:0] dmem_preload_addr,
   input  word_t                 dmem_preload_data,
+
+  // Retirement, up to two per cycle in program order (lane 0 is older).
+  // retire_rd is 0 when the instruction does not write a register.
+  output logic [1:0]            retire_valid,
+  output reg_t [1:0]            retire_rd,
+  output word_t [1:0]           retire_value,
+
+  // Data memory write (byte address)
+  output logic                  mem_write_valid,
+  output word_t                 mem_write_addr,
+  output word_t                 mem_write_data,
 
   output logic                  done
 );
@@ -213,7 +224,6 @@ module top
   word_t lsu_addr;
   logic [1:0] lsu_cycles_left;
   logic  mem_write;
-  word_t mem_write_addr, mem_write_data;
 
   adder_fu u_add (
     .clk, .reset,
@@ -277,7 +287,7 @@ module top
     lsq_head_ready = lsq_head_entry.valid && lsq_head_entry.base.ready;
     if (lsq_head_entry.is_store) begin
       lsq_head_ready = lsq_head_ready && lsq_head_entry.data.ready;
-      if (!OPT_STORE_EARLY)
+      if (OPT_STORE_EARLY == 0)
         lsq_head_ready = lsq_head_ready && lsq_head_entry.rob_tag == rob_head_after_commit;
     end
   end
@@ -317,6 +327,16 @@ module top
 
     dispatch_count = {1'b0, disp0} + {1'b0, disp1};
   end
+
+  // ---------------------------------------------------------------
+  // Retirement and memory write outputs
+  // ---------------------------------------------------------------
+  assign retire_valid    = {commit1.valid, commit0.valid};
+  assign retire_rd[0]    = commit0.writes_rd ? commit0.rd : '0;
+  assign retire_rd[1]    = commit1.writes_rd ? commit1.rd : '0;
+  assign retire_value[0] = commit0.value;
+  assign retire_value[1] = commit1.value;
+  assign mem_write_valid = mem_write;
 
   // ---------------------------------------------------------------
   // Done and cycle counter

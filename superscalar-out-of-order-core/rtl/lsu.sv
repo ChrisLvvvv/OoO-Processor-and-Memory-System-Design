@@ -5,7 +5,7 @@
 module lsu
   import ooo_pkg::*;
 #(
-  parameter bit FAST_STORE_READY = 1'b1
+  parameter int FAST_STORE_READY = 1
 )(
   input  logic  clk,
   input  logic  reset,
@@ -53,7 +53,7 @@ module lsu
   assign result_pending = busy && !is_store && cycles_left == 2'd0;
   assign can_accept     = !busy || (result_pending && grant);
 
-  if (FAST_STORE_READY) begin : g_fast
+  if (FAST_STORE_READY != 0) begin : g_fast
     assign store_ready_valid = mem_write;
     assign store_ready_tag   = tag;
   end else begin : g_pulse

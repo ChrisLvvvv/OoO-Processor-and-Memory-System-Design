@@ -8,13 +8,17 @@
 //   - retired values and store writes match the reference in program order
 //   - structural invariants (occupancy, CDB grant, commit prefix, x0, ...)
 //
-// Plusargs: +TEST=<name>|all  +SEED=<n>  +NRAND=<n>  +RAND_ID=<n>  +VERBOSE
+// Performance counters (IPC, dispatch stalls, CDB contention, FU busy) are
+// collected per benchmark and can be appended to a CSV file.
+//
+// Plusargs: +TEST=<name>|all|directed|bench|random  +SEED=<n>  +NRAND=<n>
+//           +RAND_ID=<n>  +VERBOSE  +CSV=<file>
 module tb_top;
   import ooo_pkg::*;
 
-  parameter bit OPT_STORE_EARLY      = 1'b1;
-  parameter bit OPT_FAST_STORE_READY = 1'b1;
-  parameter bit OPT_MUL_PIPELINED    = 1'b1;
+  parameter int OPT_STORE_EARLY      = 1;
+  parameter int OPT_FAST_STORE_READY = 1;
+  parameter int OPT_MUL_PIPELINED    = 1;
 
   localparam int TIMEOUT = 1000;
   localparam int MAXI    = IQ_DEPTH;
@@ -33,6 +37,11 @@ module tb_top;
   word_t reg_preload_data = '0;
   logic [DMEM_IDX_W-1:0] dmem_preload_addr = '0;
   word_t dmem_preload_data = '0;
+  logic [1:0]  retire_valid;
+  reg_t [1:0]  retire_rd;
+  word_t [1:0] retire_value;
+  logic  mem_write_valid;
+  word_t mem_write_addr, mem_write_data;
   logic done;
 
   always #5 clk = ~clk;
@@ -210,7 +219,7 @@ module tb_top;
     `CHECK(!dut.mul_issue || (dut.mul_sel.j.ready && dut.mul_sel.k.ready), "MUL issued unready")
     `CHECK(!dut.lsq_issue || (dut.lsq_head_entry.base.ready &&
            (!dut.lsq_head_entry.is_store || dut.lsq_head_entry.data.ready)), "LSU issued unready")
-    if (!OPT_STORE_EARLY && dut.lsq_issue && dut.lsq_head_entry.is_store)
+    if (OPT_STORE_EARLY == 0 && dut.lsq_issue && dut.lsq_head_entry.is_store)
       `CHECK(dut.lsq_head_entry.rob_tag == dut.rob_head_after_commit, "store issued before ROB head")
     if (dut.iq_count != 0) `CHECK(dut.uop0.valid, "invalid instruction at IQ head")
 
@@ -278,14 +287,14 @@ module tb_top;
       end
     end
 
-    if (dut.mem_write) begin
+    if (mem_write_valid) begin
       i = idx_of(dut.u_lsu.tag);
       `CHECK(i >= 0 && r_op[i] == OP_SW, "memory write from non-store")
       if (i >= 0) begin
         `CHECK(e_wr[i] == NEVER, $sformatf("store %0d wrote twice", i))
-        `CHECK(dut.mem_write_addr == r_addr[i] && dut.mem_write_data == r_res[i],
-               $sformatf("store %0d wrote %h to %h, expected %h to %h", i, dut.mem_write_data,
-                         dut.mem_write_addr, r_res[i], r_addr[i]))
+        `CHECK(mem_write_addr == r_addr[i] && mem_write_data == r_res[i],
+               $sformatf("store %0d wrote %h to %h, expected %h to %h", i, mem_write_data,
+                         mem_write_addr, r_res[i], r_addr[i]))
         e_wr[i] = k;
       end
     end
@@ -299,15 +308,18 @@ module tb_top;
       end
     end
 
+    // Retirement port: lane order is program order.
+    `CHECK(retire_valid != 2'b10, "retire lane 1 without lane 0")
     for (int c = 0; c < 2; c++) begin
-      commit_t cm = (c == 0) ? dut.commit0 : dut.commit1;
-      if (cm.valid) begin
-        i = idx_of(cm.tag);
-        `CHECK(i == ret_ptr, $sformatf("retire out of order: got instr %0d, expected %0d", i, ret_ptr))
-        if (i >= 0) begin
+      tag_t ct = (c == 0) ? dut.commit0.tag : dut.commit1.tag;
+      if (retire_valid[c]) begin
+        i = ret_ptr;
+        `CHECK(i < n && idx_of(ct) == i, $sformatf("retire out of order: got instr %0d, expected %0d", idx_of(ct), i))
+        if (i < n) begin
           `CHECK(e_commit[i] == NEVER, $sformatf("instr %0d retired twice", i))
-          `CHECK(cm.writes_rd == r_wr[i] && (!r_wr[i] || (cm.rd == 5'(r_rd[i]) && cm.value == r_res[i])),
-                 $sformatf("instr %0d retired rd=%0d value=%h, expected rd=%0d value=%h", i, cm.rd, cm.value, r_rd[i], r_res[i]))
+          `CHECK(retire_rd[c] == (r_wr[i] ? 5'(r_rd[i]) : 5'd0) && (!r_wr[i] || retire_value[c] == r_res[i]),
+                 $sformatf("instr %0d retired rd=%0d value=%h, expected rd=%0d value=%h", i,
+                           retire_rd[c], retire_value[c], r_wr[i] ? r_rd[i] : 0, r_res[i]))
           e_commit[i] = k;
         end
         ret_ptr++;
@@ -352,6 +364,50 @@ module tb_top;
     end
     if (dut.rob_head == 3'd7 && dut.commit0.valid) seen_rob_wrap = 1;
     if (dut.lsq_head == 2'd3 && dut.lsq_issue) seen_lsq_wrap = 1;
+
+    // ---- performance counters ----
+    st_cycles++;
+    if (dut.iq_count != 0 && !dut.disp0) begin
+      if (dut.rob_free < 1)                         st_rob_stall++;
+      if (dut.uop0.op == OP_ADD && dut.add_free < 1) st_add_stall++;
+      if (dut.uop0.op == OP_MUL && dut.mul_free < 1) st_mul_stall++;
+      if (dut.uop0.is_mem && dut.lsq_free < 1)       st_lsq_stall++;
+    end
+    if (np > 1)       st_cdb_contention++;
+    if (dut.add_busy) st_add_busy++;
+    if (dut.mul_busy) st_mul_busy++;
+    if (dut.lsu_busy) st_lsu_busy++;
+  endtask
+
+  // ------------------------------------------------------------------
+  // Performance statistics (testbench only)
+  // ------------------------------------------------------------------
+  int st_instrs, st_cycles, st_rob_stall, st_add_stall, st_mul_stall, st_lsq_stall;
+  int st_cdb_contention, st_add_busy, st_mul_busy, st_lsu_busy;
+  int csv_fd;
+
+  task automatic stats_reset();
+    st_instrs = 0; st_cycles = 0; st_rob_stall = 0; st_add_stall = 0; st_mul_stall = 0;
+    st_lsq_stall = 0; st_cdb_contention = 0; st_add_busy = 0; st_mul_busy = 0; st_lsu_busy = 0;
+  endtask
+
+  function automatic real pct(int a, int b);
+    return (b == 0) ? 0.0 : 100.0 * real'(a) / real'(b);
+  endfunction
+
+  task automatic stats_report(string name);
+    real ipc = (st_cycles == 0) ? 0.0 : real'(st_instrs) / real'(st_cycles);
+    $display("STATS %-16s instrs=%0d cycles=%0d IPC=%.3f stalls: rob=%0d add_rs=%0d mul_rs=%0d lsq=%0d  cdb_contention=%0d  busy: add=%.1f%% mul=%.1f%% lsu=%.1f%%",
+             name, st_instrs, st_cycles, ipc, st_rob_stall, st_add_stall, st_mul_stall, st_lsq_stall,
+             st_cdb_contention, pct(st_add_busy, st_cycles), pct(st_mul_busy, st_cycles),
+             pct(st_lsu_busy, st_cycles));
+    if (csv_fd != 0)
+      $fdisplay(csv_fd, "%0d%0d%0d,%0d,%0d,%0d,%s,%0d,%0d,%.3f,%0d,%0d,%0d,%0d,%0d,%.1f,%.1f,%.1f",
+                OPT_STORE_EARLY, OPT_FAST_STORE_READY, OPT_MUL_PIPELINED,
+                OPT_STORE_EARLY, OPT_FAST_STORE_READY, OPT_MUL_PIPELINED, name,
+                st_instrs, st_cycles, ipc, st_rob_stall, st_add_stall, st_mul_stall, st_lsq_stall,
+                st_cdb_contention, pct(st_add_busy, st_cycles), pct(st_mul_busy, st_cycles),
+                pct(st_lsu_busy, st_cycles));
   endtask
 
   // ------------------------------------------------------------------
@@ -414,7 +470,7 @@ module tb_top;
         end
         OP_SW: begin
           `CHECK(e_wr[i] == e_issue[i] + 1, $sformatf("store %0d write not on 2nd LSU cycle", i))
-          `CHECK(e_ready[i] == e_wr[i] + (OPT_FAST_STORE_READY ? 0 : 1),
+          `CHECK(e_ready[i] == e_wr[i] + (OPT_FAST_STORE_READY != 0 ? 0 : 1),
                  $sformatf("store %0d ready at %0d, write at %0d", i, e_ready[i], e_wr[i]))
           ready = e_ready[i];
         end
@@ -431,6 +487,7 @@ module tb_top;
            !dut.add_busy && !dut.mul_busy && !dut.lsu_busy, "not drained")
 
     total_cycles += edge_n;
+    st_instrs += n;
     if (verbose) dump_timeline();
   endtask
 
@@ -777,6 +834,59 @@ module tb_top;
   endtask
 
   // ------------------------------------------------------------------
+  // Microbenchmarks (16 instructions each, checked like every other test)
+  // ------------------------------------------------------------------
+  task automatic b_mul_throughput();
+    init_state();
+    for (int i = 0; i < 16; i++) emit(i_mul(1 + i, 20, 21));
+  endtask
+
+  task automatic b_raw_chain();
+    init_state();
+    for (int i = 0; i < 16; i++) emit(i_add(1, 1, 2));
+  endtask
+
+  // A store behind a long MUL, with loads and adds behind the store.
+  task automatic b_store_blocked();
+    init_state();
+    for (int i = 0; i < 4; i++) begin
+      emit(i_mul(10 + i, 20, 21));
+      emit(i_sw(22, 4 * i, 0));
+      emit(i_lw(1 + i, 64 + 4 * i, 0));
+      emit(i_add(5 + i, 1 + i, 22));
+    end
+  endtask
+
+  // Independent ADD/MUL/LW that finish close together.
+  task automatic b_cdb_pressure();
+    init_state();
+    for (int i = 0; i < 4; i++) begin
+      emit(i_mul(1 + i, 20, 21));
+      emit(i_add(5 + i, 20, 21));
+      emit(i_lw(9 + i, 4 * i, 0));
+      emit(i_lw(13 + i, 16 + 4 * i, 0));
+    end
+  endtask
+
+  task automatic b_mixed_workload();
+    init_state();
+    init_regs[10] = 32; init_regs[11] = -5;
+    emit(i_lw(1, 0, 10));  emit(i_mul(2, 1, 11));
+    emit(i_add(3, 20, 21)); emit(i_sw(3, 4, 10));
+    emit(i_lw(4, 8, 10));  emit(i_mul(5, 20, 4));
+    emit(i_add(6, 3, 4));  emit(i_sw(6, 12, 10));
+    emit(i_mul(7, 21, 22)); emit(i_lw(8, -8, 10));
+    emit(i_add(9, 8, 7));  emit(i_sw(9, 16, 10));
+    emit(i_mul(12, 2, 5)); emit(i_lw(13, 20, 10));
+    emit(i_add(14, 13, 12)); emit(i_sw(14, 24, 10));
+  endtask
+
+  `define BENCH(b) \
+    if (test == "all" || test == "bench" || test == `"b`") begin \
+      stats_reset(); b_``b(); run_program(`"b`"); finish_test(`"b`"); stats_report(`"b`"); ran++; \
+    end
+
+  // ------------------------------------------------------------------
   // Random legal programs
   // ------------------------------------------------------------------
   logic [31:0] rng;
@@ -873,6 +983,14 @@ module tb_top;
     if (!$value$plusargs("NRAND=%d", nrand)) nrand = 1000;
     if (!$value$plusargs("RAND_ID=%d", rand_id)) rand_id = -1;
     verbose = $test$plusargs("VERBOSE");
+    csv_fd = 0;
+    begin
+      string csv;
+      if ($value$plusargs("CSV=%s", csv)) begin
+        csv_fd = $fopen(csv, "a");
+        if (csv_fd == 0) $fatal(1, "cannot open %s", csv);
+      end
+    end
     errors = 0; ran = 0; total_cycles = 0;
 
     $display("Config: STORE_EARLY=%0d FAST_STORE_READY=%0d MUL_PIPELINED=%0d",
@@ -910,12 +1028,19 @@ module tb_top;
     `RUN(x0_and_edges)
     `RUN(waw_raw_chains)
 
+    `BENCH(mul_throughput)
+    `BENCH(raw_chain)
+    `BENCH(store_blocked)
+    `BENCH(cdb_pressure)
+    `BENCH(mixed_workload)
+
     if (test == "all" || test == "random") begin
       int rand_cycles, rand_fail, lo, hi;
       rand_cycles = 0;
       rand_fail   = 0;
       lo = (rand_id >= 0) ? rand_id : 0;
       hi = (rand_id >= 0) ? rand_id : nrand - 1;
+      stats_reset();
       for (int id = lo; id <= hi; id++) begin
         gen_random(id, seed);
         run_program("random");
@@ -930,11 +1055,13 @@ module tb_top;
       end
       $display("%s  random: %0d programs, seed %0d, %0d failed, %0d total cycles",
                rand_fail == 0 ? "PASS" : "FAIL", hi - lo + 1, seed, rand_fail, rand_cycles);
+      stats_report("random");
     end
 
     if (ran == 0) $fatal(1, "unknown test '%s'", test);
-    if (errors == 0) $display("ALL TESTS PASSED (%0d runs)", ran);
-    else             $display("TESTS FAILED (%0d errors)", errors);
+    if (csv_fd != 0) $fclose(csv_fd);
+    if (errors != 0) $fatal(1, "TESTS FAILED (%0d errors)", errors);
+    $display("ALL TESTS PASSED (%0d runs)", ran);
     $finish;
   end
 

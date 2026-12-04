@@ -10,8 +10,9 @@ jobs:
   sim:
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        config: [test, baseline]
+        cfg: ["000", "001", "010", "011", "100", "101", "110", "111"]
     defaults:
       run:
         working-directory: superscalar-out-of-order-core
@@ -19,5 +20,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Verilator
         run: sudo apt-get update && sudo apt-get install -y verilator
-      - name: Run tests
-        run: make ${{ matrix.config }} | tee sim.log && grep -q "ALL TESTS PASSED" sim.log
+      - name: Full regression (CFG ${{ matrix.cfg }})
+        run: make test CFG=${{ matrix.cfg }}

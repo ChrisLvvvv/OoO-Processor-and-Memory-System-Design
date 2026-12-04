@@ -5,7 +5,7 @@
 module multiplier_fu
   import ooo_pkg::*;
 #(
-  parameter bit PIPELINED = 1'b1
+  parameter int PIPELINED = 1
 )(
   input  logic  clk,
   input  logic  reset,
@@ -23,7 +23,7 @@ module multiplier_fu
   word_t product;
   assign product = word_t'($signed(start_a) * $signed(start_b));
 
-  if (!PIPELINED) begin : g_iter
+  if (PIPELINED == 0) begin : g_iter
     logic [2:0] cycles_left;
     assign result_pending = busy && cycles_left == '0;
     assign can_accept     = !busy || (result_pending && grant);
