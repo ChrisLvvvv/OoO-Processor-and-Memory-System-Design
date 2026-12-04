@@ -1,0 +1,6 @@
+build/
+work/
+transcript
+*.wlf
+*.vcd
+*.fst
